@@ -31,7 +31,7 @@ from pathlib import Path
 import requests
 import yt_dlp
 
-DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
+DEFAULT_MODEL = "anthropic/claude-haiku-5.5"  # "nvidia/nemotron-3.5-super-vl:free"
 DEFAULT_EFFORT = "high"
 EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"]
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"

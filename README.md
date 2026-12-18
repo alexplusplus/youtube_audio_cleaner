@@ -63,13 +63,21 @@ The key isn't needed for videos that already have an `ID_delete.txt`.
 uv run youtube_audio_cleaner.py VIDEO_ID [VIDEO_ID ...]
 ```
 
+On Windows, `youtube_audio_cleaner.cmd` does the same. Double-click it to be asked for the videos, or run it with the same options:
+
+```
+youtube_audio_cleaner.cmd -r VIDEO_ID
+```
+
+When you pass a URL containing `&` to the `.cmd` file from PowerShell, quotes aren't enough: use the video ID instead.
+
 Video IDs and YouTube URLs both work, separated by spaces or commas. Put URLs in quotes, because `&` has a special meaning in most shells. Without any, the script asks for them. Videos are processed one after another, and a failed video doesn't stop the rest.
 
 | Option | Meaning | Default |
 |---|---|---|
 | `-r`, `--review` | Pause so you can check the list before muting | off |
 | `--model` | OpenRouter model | `anthropic/claude-haiku-5.5` |
-| `--effort` | `none`, `low`, `medium`, `high`, `xhigh` or `max`; higher is slower and costs more | `medium` |
+| `--effort` | `none`, `low`, `medium`, `high`, `xhigh` or `max`; higher is slower and costs more | `high` |
 | `--max-height` | Preferred maximum video resolution | `1080` |
 | `--output-dir` | Where files are stored | current folder |
 

@@ -151,8 +151,8 @@ def test_llm_is_retried_three_times(monkeypatch):
     assert calls[0]["reasoning"] == {"effort": "max"}
 
 
-def test_default_effort_is_medium():
-    assert yac.parse_args([A]).effort == "medium"
+def test_default_effort_is_high():
+    assert yac.parse_args([A]).effort == "high"
 
 
 def test_openrouter_request_identifies_the_app(monkeypatch):
