@@ -1,0 +1,18 @@
+# Downloaded videos, subtitles and results
+*.mp4
+*.webm
+*.m4a
+*.part
+*.ytdl
+*.json3
+*_delete.txt
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Local settings and secrets
+.env
+.claude/settings.local.json
