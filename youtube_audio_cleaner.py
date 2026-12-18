@@ -32,10 +32,25 @@ import requests
 import yt_dlp
 
 DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
+DEFAULT_EFFORT = "high"
 EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"]
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+# Identifies this app in OpenRouter's usage statistics. OpenRouter needs a URL to
+# recognise an app; "hidden" keeps it out of the public app rankings.
+APP_HEADERS = {
+    "HTTP-Referer": "http://youtube-audio-cleaner",
+    "X-OpenRouter-Title": "YouTube Audio Cleaner",
+    "X-OpenRouter-App-Visibility": "hidden",
+}
 LLM_RETRIES = 3
-DOWNLOAD_RETRIES = 2
+DIRECT_FORMAT = "bv+ba/b"
+HLS_FORMAT = "bv[protocol^=m3u8]+ba[protocol^=m3u8]/b[protocol^=m3u8]"
+DIRECT, HLS = ("direct", DIRECT_FORMAT), ("HLS", HLS_FORMAT)
+# YouTube refuses individual links at random with a 403, and each attempt gets new links.
+# Finished video or audio parts are kept between attempts. HLS delivers the video in small
+# pieces and is refused less often, but its files are larger, so it isn't the first choice.
+DOWNLOAD_ATTEMPTS = [DIRECT, DIRECT, HLS, DIRECT, HLS, DIRECT, HLS]
+DOWNLOAD_RETRY_DELAY = 5  # seconds
 
 ID_RE = re.compile(r"[\w-]{11}", re.ASCII)
 URL_RE = re.compile(
@@ -135,7 +150,7 @@ def parse_args(argv):
     parser.add_argument("-r", "--review", action="store_true",
                         help="pause to let you check ID_delete.txt before muting")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="OpenRouter model (default: %(default)s)")
-    parser.add_argument("--effort", default="max", choices=EFFORTS,
+    parser.add_argument("--effort", default=DEFAULT_EFFORT, choices=EFFORTS,
                         help="reasoning effort (default: %(default)s)")
     parser.add_argument("--max-height", type=int, default=1080,
                         help="preferred maximum video resolution (default: %(default)s)")
@@ -238,7 +253,6 @@ def download_video(video_id, out_dir, max_height):
         return path
     print("Downloading video")
     options = {
-        "format": "bv+ba/b",
         # "lang" goes first so that an AAC dub never beats the original audio track.
         "format_sort": ["lang", f"res:{max_height}", "vcodec:h264", "acodec:aac"],
         "merge_output_format": "mp4",
@@ -246,30 +260,42 @@ def download_video(video_id, out_dir, max_height):
         "paths": {"home": str(out_dir)},
         "outtmpl": "%(id)s.%(ext)s",
         "noplaylist": True,
-        "no_warnings": True,
         "quiet": True,
         "noprogress": not sys.stdout.isatty(),
         "progress": True,
     }
-    for attempt in range(DOWNLOAD_RETRIES + 1):
+    errors = []
+    for number, (method, video_format) in enumerate(DOWNLOAD_ATTEMPTS, 1):
+        if errors:
+            print(f"Download failed ({errors[-1]}); trying again in {DOWNLOAD_RETRY_DELAY} s "
+                  f"({method}, attempt {number} of {len(DOWNLOAD_ATTEMPTS)})")
+            time.sleep(DOWNLOAD_RETRY_DELAY)
         try:
-            # A new session gets new links: YouTube sometimes refuses one with a 403.
-            with yt_dlp.YoutubeDL(options) as ydl:
+            with yt_dlp.YoutubeDL({**options, "format": video_format}) as ydl:
                 ydl.download([watch_url(video_id)])
             break
         except yt_dlp.utils.DownloadError as error:
-            if attempt == DOWNLOAD_RETRIES:
-                raise
-            delay = 5 * 2**attempt
-            print(f"Download failed ({clean_message(error)}); retrying in {delay} s")
-            time.sleep(delay)
+            errors.append(f"{method}: {clean_message(error)}")
+    else:
+        raise CleanerError("; ".join(dict.fromkeys(errors)))
     if not path.exists():
         raise CleanerError("the video was not downloaded")
+    if errors:
+        remove_partial_downloads(video_id, out_dir)
     return path
 
 
+def remove_partial_downloads(video_id, out_dir):
+    """Delete single-format files (ID.f299.mp4 and similar) left by failed attempts."""
+    pattern = re.compile(re.escape(video_id) + r"\.f\d.*")  # not ID.fr.json3
+    for leftover in out_dir.iterdir():
+        if pattern.fullmatch(leftover.name):
+            leftover.unlink(missing_ok=True)
+
+
 def clean_message(error):
-    return str(error).removeprefix("ERROR: ")
+    """Remove the colored "ERROR:" that yt-dlp puts in front of its messages."""
+    return re.sub(r"\x1b\[[\d;]*m", "", str(error)).removeprefix("ERROR: ")
 
 
 def watch_url(video_id):
@@ -335,7 +361,7 @@ def call_openrouter(payload, api_key):
     try:
         response = requests.post(
             OPENROUTER_URL,
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers={"Authorization": f"Bearer {api_key}", **APP_HEADERS},
             json=payload,
             timeout=(30, 900),
         )

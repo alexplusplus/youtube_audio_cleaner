@@ -53,6 +53,8 @@ Treat the key like a password: don't put it in the script or commit it to git. T
 | `OpenRouter error 401` | The key is wrong, disabled or deleted |
 | `OpenRouter error 402` | Not enough credits |
 
+Requests are labelled "YouTube Audio Cleaner" in your OpenRouter activity. The label is set in `APP_HEADERS` in the script and is marked as hidden, so the app isn't listed publicly.
+
 The key isn't needed for videos that already have an `ID_delete.txt`.
 
 ## Usage
@@ -67,7 +69,7 @@ Video IDs and YouTube URLs both work, separated by spaces or commas. Put URLs in
 |---|---|---|
 | `-r`, `--review` | Pause so you can check the list before muting | off |
 | `--model` | OpenRouter model | `anthropic/claude-haiku-5.5` |
-| `--effort` | `none`, `low`, `medium`, `high`, `xhigh` or `max` | `max` |
+| `--effort` | `none`, `low`, `medium`, `high`, `xhigh` or `max`; higher is slower and costs more | `medium` |
 | `--max-height` | Preferred maximum video resolution | `1080` |
 | `--output-dir` | Where files are stored | current folder |
 
@@ -100,6 +102,18 @@ Only the times matter; the text is optional. Add, change or remove rows, either 
 4. Any other language
 
 Machine-translated subtitles are never used. Videos without subtitles are reported as failed.
+
+## Download errors
+
+YouTube sometimes refuses a download with `HTTP Error 403: Forbidden`. The refusals are random, so the script makes up to 7 attempts with new links. Some of them use HLS, which delivers the same video in small pieces; those files can be about twice as large. Parts that finished downloading are kept between attempts.
+
+If the summary still says `FAILED`, try again later or update yt-dlp:
+
+```
+uv run --refresh-package yt-dlp --upgrade-package yt-dlp youtube_audio_cleaner.py VIDEO_ID
+```
+
+You can also save the video yourself as `ID.mp4` in the output folder; the script then skips the download.
 
 ## Limitations
 

@@ -62,23 +62,53 @@ def test_machine_translation_is_never_used():
     assert yac.choose_subtitles(info) is None
 
 
-def test_refused_download_is_retried(tmp_path, monkeypatch):
-    attempts = []
+@pytest.fixture
+def fake_download(tmp_path, monkeypatch):
+    """Replace yt-dlp: the first `failures` downloads are refused. Returns the formats tried."""
+    def install(failures):
+        formats = []
 
-    class FakeYDL:
-        def __init__(self, options): pass
-        def __enter__(self): return self
-        def __exit__(self, *_): pass
-        def download(self, urls):
-            attempts.append(urls)
-            if len(attempts) < 3:
-                raise yac.yt_dlp.utils.DownloadError("HTTP Error 403: Forbidden")
-            (tmp_path / f"{A}.mp4").touch()
+        class FakeYDL:
+            def __init__(self, options): self.options = options
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def download(self, urls):
+                formats.append(self.options["format"])
+                if len(formats) <= failures:
+                    raise yac.yt_dlp.utils.DownloadError("\x1b[0;31mERROR:\x1b[0m HTTP Error 403: Forbidden")
+                (tmp_path / f"{A}.mp4").touch()
 
-    monkeypatch.setattr(yac.yt_dlp, "YoutubeDL", FakeYDL)
-    monkeypatch.setattr(yac.time, "sleep", lambda _: None)
+        monkeypatch.setattr(yac.yt_dlp, "YoutubeDL", FakeYDL)
+        monkeypatch.setattr(yac.time, "sleep", lambda _: None)
+        return formats
+    return install
+
+
+@pytest.mark.parametrize("failures, expected", [
+    (0, [yac.DIRECT_FORMAT]),
+    (1, [yac.DIRECT_FORMAT] * 2),
+    (2, [yac.DIRECT_FORMAT] * 2 + [yac.HLS_FORMAT]),
+    (3, [yac.DIRECT_FORMAT] * 2 + [yac.HLS_FORMAT, yac.DIRECT_FORMAT]),
+])
+def test_refused_downloads_alternate_between_methods(fake_download, tmp_path, failures, expected):
+    formats = fake_download(failures)
     assert yac.download_video(A, tmp_path, 1080).exists()
-    assert len(attempts) == 3
+    assert formats == expected
+
+
+def test_download_reports_every_method_that_failed(fake_download, tmp_path):
+    fake_download(len(yac.DOWNLOAD_ATTEMPTS))
+    with pytest.raises(CleanerError, match="^direct: HTTP Error 403: Forbidden; HLS: HTTP Error 403: Forbidden$"):
+        yac.download_video(A, tmp_path, 1080)
+
+
+def test_partial_downloads_are_removed_after_fallback(fake_download, tmp_path):
+    fake_download(2)
+    keep = {f"{A}.fr.json3", f"{A}_delete.txt", f"{B}.f299.mp4"}
+    for name in keep | {f"{A}.f299.mp4", f"{A}.f140-3.m4a.part"}:
+        (tmp_path / name).touch()
+    yac.download_video(A, tmp_path, 1080)
+    assert {p.name for p in tmp_path.iterdir()} == keep | {f"{A}.mp4"}
 
 
 def test_segments_end_where_next_starts():
@@ -119,6 +149,30 @@ def test_llm_is_retried_three_times(monkeypatch):
         yac.find_brands("t", [Segment(0, 1, "x")], "m", "max")
     assert len(calls) == 4
     assert calls[0]["reasoning"] == {"effort": "max"}
+
+
+def test_default_effort_is_medium():
+    assert yac.parse_args([A]).effort == "medium"
+
+
+def test_openrouter_request_identifies_the_app(monkeypatch):
+    sent = {}
+
+    class Response:
+        ok = True
+
+        def json(self):
+            return {"choices": [{"finish_reason": "stop", "message": {"content": "answer"}}]}
+
+    def post(url, **kwargs):
+        sent.update(kwargs)
+        return Response()
+
+    monkeypatch.setattr(yac.requests, "post", post)
+    assert yac.call_openrouter({}, "key") == "answer"
+    assert sent["headers"]["Authorization"] == "Bearer key"
+    assert sent["headers"]["X-OpenRouter-Title"] == "YouTube Audio Cleaner"
+    assert sent["headers"]["HTTP-Referer"]
 
 
 def test_delete_file_round_trip(tmp_path):
